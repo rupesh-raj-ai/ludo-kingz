@@ -170,6 +170,12 @@ function pickCount(mode) {
   COUNT_SHEET.classList.add('show');
 }
 
+function seatColors(count) {
+  // two players face each other across the board: red (top-left) and yellow (bottom-right)
+  if (count === 2) return ['red', 'yellow'];
+  return COLORS.slice(0, Math.max(count, 1));
+}
+
 function startLocal(mode, count) {
   S.mode = mode;
   S.youIndex = 0;
@@ -178,7 +184,7 @@ function startLocal(mode, count) {
     seats.push({
       id: 'local-' + i,
       name: mode === 'computer' ? (i === 0 ? profile.name : ['Ravi', 'Meera', 'Arjun'][i - 1]) : (i === 0 ? profile.name : 'Player ' + (i + 1)),
-      color: COLORS[i],
+      color: seatColors(count)[i],
       isBot: mode === 'computer' && i > 0
     });
   }
@@ -221,9 +227,9 @@ function onBoardTap(e) {
   doMove(hit.token);
 }
 
-function canAct() {
+function canAct(asBot) {
   if (!S.game || S.game.winner !== null || S.animating) return false;
-  if (S.mode !== 'online') return !S.game.current().isBot;
+  if (S.mode !== 'online') return asBot ? S.game.current().isBot : !S.game.current().isBot;
   return S.room && S.room.players[S.game.turn] && S.room.players[S.game.turn].id === S.youId;
 }
 
@@ -370,9 +376,9 @@ function afterState() {
   if (S.mode !== 'online') maybeBot();
 }
 
-async function doRoll() {
+async function doRoll(asBot) {
   const g = S.game;
-  if (!g || g.phase !== 'roll' || !canAct()) return;
+  if (!g || g.phase !== 'roll' || !canAct(asBot)) return;
   if (S.mode === 'online') { S.net.send({ t: 'roll' }); return; }
   const res = g.roll();
   if (!res) return;
@@ -380,9 +386,9 @@ async function doRoll() {
   afterState();
 }
 
-async function doMove(token) {
+async function doMove(token, asBot) {
   const g = S.game;
-  if (!g || g.phase !== 'move' || !canAct()) return;
+  if (!g || g.phase !== 'move' || !canAct(asBot)) return;
   if (S.mode === 'online') { S.net.send({ t: 'move', token }); return; }
   const events = g.applyMove(token);
   if (!events) return;
@@ -395,15 +401,31 @@ function maybeBot() {
   if (!g || S.mode === 'online' || g.winner !== null) return;
   const p = g.current();
   if (!p.isBot) return;
-  const delay = g.phase === 'roll' ? 780 : 640;
-  setTimeout(async () => {
-    if (S.game !== g || g.winner !== null || !g.players[g.turn].isBot) return;
-    if (g.phase === 'roll') await doRoll();
-    else if (g.phase === 'move') {
+  const seat = g.turn;
+  const phase = g.phase;
+  const delay = phase === 'roll' ? 700 : 620;
+  S.botWatch = (S.botWatch || 0) + 1;
+  const watch = S.botWatch;
+  setTimeout(() => {
+    if (S.game !== g || g.winner !== null) return;
+    if (!g.players[g.turn] || !g.players[g.turn].isBot) return;
+    if (g.turn !== seat || g.phase !== phase) return; // the loop already moved on
+    if (g.phase === 'roll') { doRoll(true); return; }
+    if (g.phase === 'move') {
       const ti = chooseMove(g, 'medium');
-      if (ti != null) await doMove(ti);
+      if (ti != null && g.legalMoves().includes(ti)) { doMove(ti, true); return; }
+      // nothing legal to play: pass visibly instead of sitting on "thinking"
+      toast(g.players[g.turn].name + ' has no move');
+      g.nextTurn();
+      afterState();
     }
   }, delay);
+  // hard watchdog: if the same bot seat is still to move well after its action, nudge it again
+  setTimeout(() => {
+    if (S.game !== g || g.winner !== null) return;
+    if (S.botWatch !== watch) return;
+    if (g.players[g.turn] && g.players[g.turn].isBot) maybeBot();
+  }, 4200);
 }
 
 function showResult() {
@@ -877,6 +899,18 @@ function leaveGame() {
 }
 
 // small hook for automated tests and debugging
+// hardware back button: leave a game or a sub-screen instead of closing the app
+window.chausarBack = () => {
+  const active = [...document.querySelectorAll('.screen')].find((s) => getComputedStyle(s).display !== 'none');
+  if (S.game) { goHome(); return true; }
+  if (active && active.id !== 'screen-home') {
+    if (active.id === 'screen-auth') return false;
+    goHome();
+    return true;
+  }
+  return false;
+};
+
 window.__chausar = {
   S,
   get state() { return S.game ? S.game.snapshot() : null; },

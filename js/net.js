@@ -20,6 +20,8 @@ export class Net {
   }
 
   url() {
+    const relay = new URLSearchParams(location.search).get('relay');
+    if (relay) return relay;
     // inside the Android app the page is loaded from file://, so rooms live on the deployed server
     // rooms always live on the relay server, wherever the game itself is served from
     const devHost = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
