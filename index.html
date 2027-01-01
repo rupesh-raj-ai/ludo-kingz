@@ -9,7 +9,7 @@
 <link rel="icon" href="icon-192.png" type="image/png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="css/app.css?v=1.5">
+<link rel="stylesheet" href="css/app.css?v=1.9">
 </head>
 <body>
 <div id="app">
@@ -30,44 +30,129 @@
 
   <!-- home -->
   <section class="screen" id="screen-home">
-    <header class="home-top">
-      <button class="avatar" id="home-avatar">R</button>
-      <div class="home-id">
+    <header class="top-bar">
+      <button class="avatar-tile" id="home-avatar">R</button>
+      <div class="id-block">
         <strong id="home-name">Player</strong>
-        <span id="home-meta">Level 1 · 0 wins</span>
+        <span id="home-meta">Level 1</span>
       </div>
-      <button class="icon-btn" id="btn-sound" aria-label="Sound">♪</button>
-      <button class="icon-btn" id="btn-rules" aria-label="How to play">?</button>
+      <button class="chip" id="chip-coins"><i class="ico ico-coin">●</i><b id="coin-count">0</b><em>+</em></button>
+      <button class="chip" id="chip-gems"><i class="ico ico-gem">◆</i><b id="gem-count">0</b><em>+</em></button>
+      <button class="gear" id="btn-settings" aria-label="Settings">⚙</button>
     </header>
 
-    <div class="home-hero">
-      <img class="hero-art" src="img/wordmark.jpg" alt="Ludo Kingz">
-      <p>Roll the dice, race your tokens home.</p>
+    <div class="home-brand">
+      <img class="brand-art" src="img/wordmark.jpg" alt="Ludo Kingz">
     </div>
 
-    <div class="menu">
-      <button class="mode-btn" data-mode="online">
-        <span class="mi">◎</span>
-        <span class="mt"><b>Play Online</b><i>Create a room or join with a code</i></span>
-        <span class="chev">›</span>
+    <div class="reward-row">
+      <button class="reward-card" id="daily-card">
+        <span class="rw-ico rw-gift">★</span>
+        <span class="rw-text"><b>Daily Reward</b><em id="daily-sub">Day 1 ready</em></span>
+        <span class="rw-badge" id="daily-badge">CLAIM</span>
       </button>
-      <button class="mode-btn" data-mode="computer">
-        <span class="mi">▣</span>
-        <span class="mt"><b>vs Computer</b><i>Practice against bots</i></span>
-        <span class="chev">›</span>
-      </button>
-      <button class="mode-btn" data-mode="pass">
-        <span class="mi">▤</span>
-        <span class="mt"><b>Pass N Play</b><i>2 to 4 players, one phone</i></span>
-        <span class="chev">›</span>
+      <button class="reward-card" id="free-card">
+        <span class="rw-ico rw-coin">●</span>
+        <span class="rw-text"><b>Free Coins</b><em id="free-sub">Ready</em></span>
+        <span class="rw-badge" id="free-badge">+100</span>
       </button>
     </div>
 
-    <div class="quick-row">
-      <label class="switch"><input type="checkbox" id="quick-toggle"><span></span>Quick Ludo · 2 tokens each</label>
+    <button class="resume-card" id="resume-card" style="display:none">
+      <span class="rs-ico">▶</span>
+      <span class="rs-text"><b>Resume Game</b><em id="resume-sub">Continue where you left off</em></span>
+    </button>
+
+    <div class="tile-grid">
+      <button class="big-tile t-online" data-mode="online">
+        <span class="tile-icon">◎</span>
+        <span class="tile-label">Online</span>
+        <span class="tile-sub">Rooms &amp; codes</span>
+      </button>
+      <button class="big-tile t-bot" data-mode="computer">
+        <span class="tile-icon">▣</span>
+        <span class="tile-label">VS Computer</span>
+        <span class="tile-sub">Play the bots</span>
+      </button>
+      <button class="big-tile t-pass" data-mode="pass">
+        <span class="tile-icon">▤</span>
+        <span class="tile-label">Pass N Play</span>
+        <span class="tile-sub">Offline, one phone</span>
+      </button>
+      <button class="big-tile t-soon" disabled>
+        <span class="tile-icon">⚑</span>
+        <span class="tile-label">Tournaments</span>
+        <span class="tile-sub">Coming soon</span>
+      </button>
     </div>
 
-    <footer class="home-foot">Ludo Kingz</footer>
+    <nav class="bottom-nav">
+      <button class="nav-item active" data-nav="home"><i>⌂</i><span>Home</span></button>
+      <button class="nav-item" data-nav="events"><i>★</i><span>Events</span></button>
+      <button class="nav-item" data-nav="spin"><i>◎</i><span>Spin</span></button>
+      <button class="nav-item" data-nav="themes"><i>▦</i><span>Themes</span></button>
+      <button class="nav-item" data-nav="stats"><i>▤</i><span>Stats</span></button>
+      <button class="nav-item" data-nav="settings"><i>⚙</i><span>Settings</span></button>
+    </nav>
+  </section>
+
+  <!-- mode select -->
+  <section class="screen" id="screen-mode">
+    <header class="mode-top">
+      <button class="round-btn" id="mode-back" aria-label="Back">‹</button>
+      <h2 id="mode-title">Select Mode</h2>
+      <button class="round-btn" id="mode-help" aria-label="How to play">?</button>
+    </header>
+
+    <div class="mode-scroll">
+      <div class="mode-row">
+        <button class="mode-tile active" data-variant="classic"><i>♛</i><span>Classic</span></button>
+        <button class="mode-tile" data-variant="quick"><i>⚡</i><span>Quick</span></button>
+        <button class="mode-tile" data-variant="battle"><i>⚔</i><span>Battle</span></button>
+        <button class="mode-tile" data-variant="mini"><i>▣</i><span>Mini</span></button>
+      </div>
+      <p class="mode-note" id="mode-note">Four tokens each, full board.</p>
+
+      <h3 class="sec-title">Select Players</h3>
+      <div class="pill-row">
+        <button class="pill-btn active" data-count="2">2p</button>
+        <button class="pill-btn" data-count="3">3p</button>
+        <button class="pill-btn" data-count="4">4p</button>
+        <button class="pill-btn" data-count="6">6p</button>
+        <button class="pill-btn is-disabled" disabled>Team Up</button>
+      </div>
+      <p class="mode-note" id="mode-board"></p>
+
+      <h3 class="sec-title">Select Color</h3>
+      <div class="color-row">
+        <button class="color-badge c-red active" data-color="red" aria-label="Red"></button>
+        <button class="color-badge c-green" data-color="green" aria-label="Green"></button>
+        <button class="color-badge c-yellow" data-color="yellow" aria-label="Yellow"></button>
+        <button class="color-badge c-blue" data-color="blue" aria-label="Blue"></button>
+        <button class="color-badge c-purple" data-color="purple" aria-label="Purple"></button>
+        <button class="color-badge c-orange" data-color="orange" aria-label="Orange"></button>
+      </div>
+    </div>
+
+    <button class="play-btn" id="mode-play">▶ Play</button>
+  </section>
+
+  <!-- lucky spin -->
+  <section class="screen" id="screen-spin">
+    <header class="mode-top">
+      <button class="round-btn" id="spin-back" aria-label="Back">‹</button>
+      <h2>Lucky Spin</h2>
+      <button class="round-btn" id="spin-help" aria-label="How it works">?</button>
+    </header>
+    <div class="spin-wrap">
+      <div class="wheel-box">
+        <canvas id="wheel" width="620" height="620"></canvas>
+        <div class="wheel-pin"></div>
+      </div>
+      <p class="spin-line" id="spin-line">One free spin every day.</p>
+      <button class="play-btn" id="spin-btn">SPIN</button>
+      <p class="fine">Prizes are coins and gems you use in the game. Nothing here costs money and there are no ads.</p>
+    </div>
   </section>
 
   <!-- online entry -->
@@ -80,6 +165,13 @@
         <div class="row">
           <span class="pill-static">Play anywhere online</span>
           <label class="inline-field"><span>Name</span><input id="online-name" maxlength="16" autocomplete="off"></label>
+        </div>
+        <h3 class="sec-title">Seats</h3>
+        <div class="pill-row">
+          <button class="pill-btn seat-btn" data-seats="2">2p</button>
+          <button class="pill-btn seat-btn" data-seats="3">3p</button>
+          <button class="pill-btn seat-btn active" data-seats="4">4p</button>
+          <button class="pill-btn seat-btn" data-seats="6">6p</button>
         </div>
         <div class="two-btns">
           <button class="btn primary" id="btn-create">Create Room (Code)</button>
@@ -210,7 +302,9 @@
         <li>Three 6s in a row loses your turn.</li>
         <li>Run a token all the way round into your own coloured lane, then roll the exact number to reach the centre.</li>
         <li>First player to bring every token home wins.</li>
-        <li>Quick Ludo: two tokens each, faster games.</li>
+        <li>Quick Ludo: two tokens each. Battle: three each. Mini: a straight two-player duel.</li>
+        <li>Six players use the six-corner hexagon board. Every colour has its own loop and its own lane to the middle.</li>
+        <li>Coins, gems, the daily reward, free coins and the daily spin are all free. Nothing in this game costs money and there are no ads.</li>
       </ul>
       <button class="btn primary wide" id="rules-close">Got it</button>
     </div>
@@ -218,6 +312,6 @@
 
   <div id="toast"></div>
 </div>
-<script type="module" src="js/main.js?v=1.5"></script>
+<script type="module" src="js/main.js?v=1.9"></script>
 </body>
 </html>
