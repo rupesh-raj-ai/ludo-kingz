@@ -40,12 +40,158 @@ export const YARD = {
   blue: [[1.75,10.75],[4.25,10.75],[1.75,13.25],[4.25,13.25]]
 };
 
+
+/* ---------------- six-player hexagon board ---------------- */
+// Six colours around a hexagonal track. Coordinates are board units: the centre
+// is [10,10] and one unit is one cell step, so the renderer and the animation
+// code work exactly as they do on the 15x15 classic grid.
+
+export const HEX_COLORS = ['red', 'green', 'yellow', 'blue', 'purple', 'orange'];
+
+const HEX_SIDES = 6;
+const HEX_PER_SIDE = 7;
+const HEX_RING_N = HEX_SIDES * HEX_PER_SIDE;   // 42 ring cells
+const HEX_R = 7;                               // circumradius in units
+const HEX_C = 10;                              // centre in units
+
+function hexPoint(angle, radius) {
+  return [HEX_C + Math.cos(angle) * radius, HEX_C + Math.sin(angle) * radius];
+}
+
+function buildHexRing() {
+  const out = [];
+  for (let s = 0; s < HEX_SIDES; s++) {
+    const a0 = -Math.PI / 2 + s * (Math.PI / 3);
+    const a1 = a0 + Math.PI / 3;
+    const p0 = hexPoint(a0, HEX_R);
+    const p1 = hexPoint(a1, HEX_R);
+    for (let i = 0; i < HEX_PER_SIDE; i++) {
+      const t = (i + 0.5) / HEX_PER_SIDE;
+      out.push([p0[0] + (p1[0] - p0[0]) * t - 0.5, p0[1] + (p1[1] - p0[1]) * t - 0.5]);
+    }
+  }
+  return out;
+}
+
+export const HEX_RING = buildHexRing();
+
+export const HEX_START = {};
+export const HEX_HOME_COL = {};
+export const HEX_YARD = {};
+export const HEX_HOME_SLOTS = {};
+
+HEX_COLORS.forEach((color, s) => {
+  // the lane leaves from the middle of the player's own side, and the start
+  // square sits where a full loop ends right next to that lane
+  HEX_START[color] = (s * HEX_PER_SIDE + 5) % HEX_RING_N;
+  const mid = -Math.PI / 2 + s * (Math.PI / 3) + Math.PI / 6;
+  const dx = Math.cos(mid);
+  const dy = Math.sin(mid);
+  const sideDist = HEX_R * Math.cos(Math.PI / 6);
+
+  const lane = [];
+  for (let k = 1; k <= 5; k++) {
+    const r = sideDist - k * 0.95;
+    lane.push([HEX_C + dx * r - 0.5, HEX_C + dy * r - 0.5]);
+  }
+  HEX_HOME_COL[color] = lane;
+  const yc = [HEX_C + Math.cos(mid) * 7.95, HEX_C + Math.sin(mid) * 7.95];
+  HEX_YARD[color] = [
+    [yc[0] - 0.72, yc[1] - 0.72], [yc[0] + 0.72, yc[1] - 0.72],
+    [yc[0] - 0.72, yc[1] + 0.72], [yc[0] + 0.72, yc[1] + 0.72]
+  ];
+
+  const slots = [];
+  [1.15, 1.95].forEach((r) => {
+    [-0.4, 0.4].forEach((o) => {
+      slots.push([HEX_C + dx * r - dy * o, HEX_C + dy * r + dx * o]);
+    });
+  });
+  HEX_HOME_SLOTS[color] = slots;
+});
+
+export const HEX_SAFE = new Set(
+  HEX_COLORS.reduce((acc, color) => {
+    acc.push(HEX_START[color]);
+    acc.push((HEX_START[color] + 3) % HEX_RING_N);
+    return acc;
+  }, [])
+);
+
+// Home slots for the four-player board, inside the centre block.
+const CLASSIC_HOME_SLOTS = {
+  red:    [[6.35, 7.2], [6.35, 7.8], [6.7, 7.15], [6.7, 7.85]],
+  green:  [[7.2, 6.35], [7.8, 6.35], [7.15, 6.7], [7.85, 6.7]],
+  yellow: [[8.65, 7.2], [8.65, 7.8], [8.3, 7.15], [8.3, 7.85]],
+  blue:   [[7.2, 8.65], [7.8, 8.65], [7.15, 8.3], [7.85, 8.3]]
+};
+
+export const BOARDS = {
+  classic: {
+    id: 'classic',
+    colors: COLORS,
+    ring: RING,
+    start: START,
+    safe: SAFE,
+    homeCol: HOME_COL,
+    yard: YARD,
+    homeSlots: CLASSIC_HOME_SLOTS,
+    center: [7.5, 7.5],
+    units: 15,
+    lastRing: 50,
+    homePos: 56,
+    pathLen: 57,
+    hex: false
+  },
+  hex6: {
+    id: 'hex6',
+    colors: HEX_COLORS,
+    ring: HEX_RING,
+    start: HEX_START,
+    safe: HEX_SAFE,
+    homeCol: HEX_HOME_COL,
+    yard: HEX_YARD,
+    homeSlots: HEX_HOME_SLOTS,
+    center: [HEX_C, HEX_C],
+    units: 22,
+    lastRing: HEX_RING_N - 2,
+    homePos: HEX_RING_N - 2 + 6,
+    pathLen: HEX_RING_N - 2 + 7,
+    hex: true,
+    radius: HEX_R,
+    sides: HEX_SIDES,
+    perSide: HEX_PER_SIDE
+  }
+};
+
+export function boardOf(id) { return BOARDS[id] || BOARDS.classic; }
+
+export function ringIndexOn(board, color, pos) {
+  return (board.start[color] + pos) % board.ring.length;
+}
+
+export function cellOfOn(board, color, pos) {
+  if (pos < 0) return null;
+  if (pos <= board.lastRing) return board.ring[ringIndexOn(board, color, pos)];
+  if (pos < board.homePos) return board.homeCol[color][pos - board.lastRing - 1];
+  return [board.center[0] - 0.5, board.center[1] - 0.5];
+}
+
+export function pathCellsOn(board, color, from, to) {
+  const cells = [];
+  const first = from < 0 ? 0 : from + 1;
+  for (let p = first; p <= to; p++) cells.push(cellOfOn(board, color, p));
+  return cells;
+}
+
 export const PATH_LEN = 57;          // 0..50 ring, 51..55 home column, 56 home
 export const TOKENS_PER_PLAYER = { classic: 4, quick: 2 };
 
 export function ringIndexFor(color, pos) {
   return (START[color] + pos) % 52;
 }
+
+export function ringIndexForOn(board, color, pos) { return ringIndexOn(board, color, pos); }
 
 export function cellOf(color, pos) {
   if (pos < 0) return null;
@@ -74,7 +220,8 @@ function randomInt(n) {
 export class Game {
   constructor(players, opts = {}) {
     this.mode = opts.mode === 'quick' ? 'quick' : 'classic';
-    this.perPlayer = TOKENS_PER_PLAYER[this.mode];
+    this.board = boardOf(opts.board);
+    this.perPlayer = opts.tokensPerPlayer || TOKENS_PER_PLAYER[this.mode];
     this.players = players.map((p) => ({
       id: p.id,
       name: p.name || 'Player',
@@ -93,7 +240,7 @@ export class Game {
   }
 
   static fromSnapshot(s) {
-    const g = new Game(s.players.map((p) => ({ id: p.id, name: p.name, color: p.color, isBot: p.isBot })), { mode: s.mode });
+    const g = new Game(s.players.map((p) => ({ id: p.id, name: p.name, color: p.color, isBot: p.isBot })), { mode: s.mode, board: s.board, tokensPerPlayer: s.perPlayer });
     g.turn = s.turn;
     g.dice = s.dice;
     g.phase = s.phase;
@@ -109,6 +256,7 @@ export class Game {
   snapshot() {
     return {
       mode: this.mode,
+      board: this.board.id,
       perPlayer: this.perPlayer,
       turn: this.turn,
       dice: this.dice,
@@ -118,7 +266,7 @@ export class Game {
       rank: this.rank.slice(),
       players: this.players.map((p) => ({
         id: p.id, name: p.name, color: p.color, isBot: p.isBot,
-        tokens: p.tokens.slice(), home: p.tokens.filter((t) => t === 56).length
+        tokens: p.tokens.slice(), home: p.tokens.filter((t) => t === this.board.homePos).length
       }))
     };
   }
@@ -131,7 +279,7 @@ export class Game {
     for (let i = 0; i < p.tokens.length; i++) {
       const t = p.tokens[i];
       if (t === -1) { if (d === 6) out.push(i); }
-      else if (t < 56 && t + d <= 56) out.push(i);
+      else if (t < this.board.homePos && t + d <= this.board.homePos) out.push(i);
     }
     return out;
   }
@@ -179,24 +327,24 @@ export class Game {
 
     const events = [{
       kind: 'move', player: this.turn, token: tokenIndex, from, to,
-      color: p.color, path: pathCells(p.color, from, to)
+      color: p.color, path: pathCellsOn(this.board, p.color, from, to)
     }];
 
     let extra = d === 6;
     let capturedCount = 0;
 
-    if (to === 56) {
-      p.home = p.tokens.filter((t) => t === 56).length;
+    if (to === this.board.homePos) {
+      p.home = p.tokens.filter((t) => t === this.board.homePos).length;
       events.push({ kind: 'home', player: this.turn, token: tokenIndex });
       extra = true;
-    } else if (to <= 50) {
-      const cellIdx = ringIndexFor(p.color, to);
-      if (!SAFE.has(cellIdx)) {
+    } else if (to <= this.board.lastRing) {
+      const cellIdx = ringIndexOn(this.board, p.color, to);
+      if (!this.board.safe.has(cellIdx)) {
         const victims = [];
         this.players.forEach((o, pi) => {
           if (pi === this.turn) return;
           o.tokens.forEach((ot, k) => {
-            if (ot >= 0 && ot <= 50 && ringIndexFor(o.color, ot) === cellIdx) {
+            if (ot >= 0 && ot <= this.board.lastRing && ringIndexOn(this.board, o.color, ot) === cellIdx) {
               o.tokens[k] = -1;
               victims.push({ player: pi, token: k, color: o.color });
             }
@@ -210,7 +358,7 @@ export class Game {
       }
     }
 
-    if (p.tokens.every((t) => t === 56)) {
+    if (p.tokens.every((t) => t === this.board.homePos)) {
       this.winner = this.turn;
       this.rank.push(this.turn);
       this.phase = 'over';
@@ -237,7 +385,7 @@ export class Game {
     let n = this.players.length;
     for (let i = 1; i <= n; i++) {
       const cand = (this.turn + i) % n;
-      if (!this.players[cand].tokens.every((t) => t === 56)) { this.turn = cand; break; }
+      if (!this.players[cand].tokens.every((t) => t === this.board.homePos)) { this.turn = cand; break; }
     }
   }
 }

@@ -4,14 +4,14 @@ import { Game, COLORS } from './engine.js';
 import { BoardView, PALETTE } from './render.js';
 import { chooseMove } from './ai.js';
 import { Net } from './net.js';
-import { sfx, unlock, setMuted, isMuted } from './sfx.js';
+import { sfx, unlock, setMuted, isMuted, setMusic } from './sfx.js';
 
 const $ = (id) => document.getElementById(id);
 const PROFILE_KEY = 'chausar.profile.v1';
 const PREF_KEY = 'chausar.prefs.v1';
 
 let profile = null;
-let prefs = { sound: true, quick: false };
+let prefs = { sound: true, quick: false, music: false, vibrate: true };
 
 try { profile = JSON.parse(localStorage.getItem(PROFILE_KEY) || 'null'); } catch { profile = null; }
 try { prefs = Object.assign(prefs, JSON.parse(localStorage.getItem(PREF_KEY) || '{}')); } catch {}
@@ -135,12 +135,15 @@ function goHome() {
 
 function updateHome() {
   if (!profile) return;
-  $('home-name').textContent = profile.name;
-  $('home-avatar').textContent = (profile.name || 'P').slice(0, 1).toUpperCase();
-  const level = 1 + Math.floor((profile.wins || 0) / 3);
-  $('home-meta').textContent = `Level ${level} · ${profile.wins || 0} wins · ${profile.games || 0} games`;
-  $('btn-sound').textContent = prefs.sound ? '♪' : '✕';
-  $('quick-toggle').checked = !!prefs.quick;
+  ensureProfile();
+  const nameEl = $('home-name'); if (nameEl) nameEl.textContent = profile.name;
+  const av = $('home-avatar'); if (av) av.textContent = (profile.name || 'P').slice(0, 1).toUpperCase();
+  const lv = levelInfo();
+  const meta = $('home-meta'); if (meta) meta.textContent = 'Level ' + lv.level;
+  const coins = $('coin-count'); if (coins) coins.textContent = String(profile.coins || 0);
+  const gems = $('gem-count'); if (gems) gems.textContent = String(profile.gems || 0);
+  renderRewards();
+  renderResume();
 }
 
 /* ---------------- local games ---------------- */
@@ -170,25 +173,46 @@ function pickCount(mode) {
   COUNT_SHEET.classList.add('show');
 }
 
-function seatColors(count) {
-  // two players face each other across the board: red (top-left) and yellow (bottom-right)
-  if (count === 2) return ['red', 'yellow'];
-  return COLORS.slice(0, Math.max(count, 1));
+const DIAGONAL = { red: 'yellow', yellow: 'red', green: 'blue', blue: 'green' };
+const VARIANT_TOKENS = { classic: 4, quick: 2, battle: 3, mini: 4 };
+const VARIANT_NOTE = {
+  classic: 'Four tokens each, full board.',
+  quick: 'Two tokens each, quicker games.',
+  battle: 'Three tokens each, capture and race.',
+  mini: 'Two players only, four tokens each.'
+};
+
+const HEX_COLOR_ORDER = ['red', 'green', 'yellow', 'blue', 'purple', 'orange'];
+const HEX_DIAGONAL = { red: 'blue', green: 'purple', yellow: 'orange', blue: 'red', purple: 'green', orange: 'yellow' };
+
+function seatColors(count, mine, boardId) {
+  const me = mine || 'red';
+  if (boardId === 'hex6') {
+    if (count === 2) return [me, HEX_DIAGONAL[me]];
+    return [me].concat(HEX_COLOR_ORDER.filter((c) => c !== me)).slice(0, count);
+  }
+  const order = ['red', 'green', 'yellow', 'blue'];
+  if (count === 2) return [me, DIAGONAL[me]];
+  return [me].concat(order.filter((c) => c !== me)).slice(0, count);
 }
 
-function startLocal(mode, count) {
+function startLocal(mode, count, myColor, variant) {
+  const v = variant || 'classic';
+  const n = v === 'mini' ? 2 : count;
   S.mode = mode;
   S.youIndex = 0;
+  S.board = n === 6 ? 'hex6' : 'classic';
+  const colors = seatColors(n, myColor, S.board);
   const seats = [];
-  for (let i = 0; i < count; i++) {
+  for (let i = 0; i < n; i++) {
     seats.push({
       id: 'local-' + i,
-      name: mode === 'computer' ? (i === 0 ? profile.name : ['Ravi', 'Meera', 'Arjun'][i - 1]) : (i === 0 ? profile.name : 'Player ' + (i + 1)),
-      color: seatColors(count)[i],
+      name: mode === 'computer' ? (i === 0 ? profile.name : ['Ravi', 'Meera', 'Arjun', 'Neha', 'Kabir'][i - 1]) : (i === 0 ? profile.name : 'Player ' + (i + 1)),
+      color: colors[i],
       isBot: mode === 'computer' && i > 0
     });
   }
-  S.game = new Game(seats, { mode: prefs.quick ? 'quick' : 'classic' });
+  S.game = new Game(seats, { mode: v === 'quick' ? 'quick' : 'classic', board: S.board, tokensPerPlayer: VARIANT_TOKENS[v] || 4 });
   S.room = null;
   openGame();
 }
@@ -197,9 +221,12 @@ function startLocal(mode, count) {
 
 function openGame() {
   show('screen-game');
+  if (S.view && S.view.board && S.view.board.id !== (S.board || 'classic')) { S.view = null; }
   if (!S.view) {
     S.view = new BoardView($('board'), {
-      onHop: () => sfx.hop()
+      onHop: () => sfx.hop(),
+      board: S.board,
+      theme: (profile && profile.theme) || 'classic'
     });
     $('board').addEventListener('pointerdown', onBoardTap);
   }
@@ -208,7 +235,7 @@ function openGame() {
   hideResult();
   updateUI();
   setTimeout(() => S.view.resize(), 40);
-  if (S.mode !== 'online') maybeBot();
+  if (S.mode !== 'online') { saveGame(); maybeBot(); }
 }
 
 function onBoardTap(e) {
@@ -243,13 +270,17 @@ function updateUI() {
   if (!g) return;
   const strip = $('players-strip');
   strip.innerHTML = '';
+  strip.classList.toggle('six', g.players.length > 4);
   g.players.forEach((p, i) => {
     const chip = document.createElement('div');
     chip.className = 'pchip' + (i === g.turn && g.winner === null ? ' active' : '');
     const dots = p.tokens.map((t) => `<i class="${t === 56 ? 'on' : ''}"></i>`).join('');
-    chip.innerHTML = `<span class="dot" style="background:${PALETTE[p.color].base}"></span>
-      <span class="nm">${escapeHtml(p.name)}${isMySeat(i) && S.mode === 'online' ? ' (you)' : ''}</span>
-      <span class="home-dots">${dots}</span>`;
+    const compact = g.players.length > 4;
+    if (compact) chip.className += ' mini';
+    chip.title = p.name;
+    chip.innerHTML = `<span class="dot" style="background:${PALETTE[p.color].base}"></span>`
+      + (compact ? '' : `<span class="nm">${escapeHtml(p.name)}${isMySeat(i) && S.mode === 'online' ? ' (you)' : ''}</span>`)
+      + `<span class="home-dots">${dots}</span>`;
     strip.appendChild(chip);
   });
 
@@ -354,6 +385,7 @@ async function playEvents(events) {
     } else if (ev.kind === 'capture') {
       await S.view.animateCapture(ev);
       sfx.capture();
+      buzz(35);
     } else if (ev.kind === 'home') {
       await S.view.animateHome(ev);
       sfx.home();
@@ -372,6 +404,7 @@ async function playEvents(events) {
 function afterState() {
   S.view.setState(S.game.snapshot());
   updateUI();
+  if (S.mode !== 'online') saveGame();
   if (S.game.winner !== null) showResult();
   if (S.mode !== 'online') {
     // one token out and only one legal move: play it without asking for a tap
@@ -452,8 +485,10 @@ function showResult() {
   $('result-trophy').textContent = mine ? '🏆' : '🎲';
   $('result-overlay').classList.add('show');
   if (S.mode !== 'online') {
+    clearSaved();
     profile.games = (profile.games || 0) + 1;
-    if (mine) profile.wins = (profile.wins || 0) + 1;
+    if (mine) { profile.wins = (profile.wins || 0) + 1; profile.coins = (profile.coins || 0) + 50; profile.gems = (profile.gems || 0) + 2; addXp(40); }
+    else { profile.coins = (profile.coins || 0) + 10; addXp(10); }
     saveProfile();
   }
   if (S.mode === 'online' && S.room) {
@@ -566,7 +601,7 @@ async function createRoom(withShare) {
     return;
   }
   S.mode = 'online';
-  S.net.send({ t: 'create', name: profile.onlineName, mode: prefs.quick ? 'quick' : 'classic', maxPlayers: 4 });
+  S.net.send({ t: 'create', name: profile.onlineName, mode: prefs.quick ? 'quick' : 'classic', maxPlayers: S.onlineSeats || 4 });
   S.starting = false;
 }
 
@@ -748,9 +783,11 @@ function setLastMsg(name, text) {
 async function onRemoteState(msg) {
   const first = !S.game;
   if (first) {
+    S.board = (msg.state && msg.state.board) || 'classic';
+    if (S.view && S.view.board && S.view.board.id !== (S.board || 'classic')) { S.view = null; }
     if (!S.view) {
       show('screen-game');
-      S.view = new BoardView($('board'), { onHop: () => sfx.hop() });
+      S.view = new BoardView($('board'), { onHop: () => sfx.hop(), board: S.board, theme: (profile && profile.theme) || 'classic' });
       $('board').addEventListener('pointerdown', onBoardTap);
     }
     show('screen-game');
@@ -783,44 +820,539 @@ function onRemoteOver(msg) {
   profile.games = (profile.games || 0) + 1;
   if (S.room && S.room.players[msg.winner] && S.room.players[msg.winner].id === S.youId) {
     profile.wins = (profile.wins || 0) + 1;
+    profile.coins = (profile.coins || 0) + 50;
+    profile.gems = (profile.gems || 0) + 2;
+    addXp(40);
+  } else {
+    addXp(10);
   }
   saveProfile();
+}
+
+/* ---------------- mode select + nav sheets ---------------- */
+
+S.onlineSeats = 4;
+S.variant = 'classic';
+S.count = 2;
+S.myColor = 'red';
+S.board = 'classic';
+
+function openModeSelect(mode) {
+  S.mode = mode;
+  if (mode === 'pass') S.count = Math.max(2, S.count);
+  renderModeSelect();
+  show('screen-mode');
+}
+
+function renderModeSelect() {
+  const title = $('mode-title');
+  if (title) title.textContent = S.mode === 'pass' ? 'Select Mode' : 'Select Mode';
+  document.querySelectorAll('.mode-tile').forEach((b) => b.classList.toggle('active', b.dataset.variant === S.variant));
+  if (S.variant === 'mini') S.count = 2;
+  const boardNote = $('mode-board');
+  if (boardNote) boardNote.textContent = S.count === 6 ? 'Six players play on the six-corner hexagon board.' : '';
+  document.querySelectorAll('.pill-btn[data-count]').forEach((b) => {
+    const n = Number(b.dataset.count);
+    b.classList.toggle('active', n === S.count);
+    b.disabled = S.variant === 'mini' && n !== 2;
+    b.classList.toggle('is-disabled', S.variant === 'mini' && n !== 2);
+  });
+  const sixColors = ['purple', 'orange'];
+  if (S.count !== 6 && sixColors.includes(S.myColor)) S.myColor = 'red';
+  document.querySelectorAll('.color-badge').forEach((b) => {
+    const extra = sixColors.includes(b.dataset.color);
+    b.style.display = extra && S.count !== 6 ? 'none' : '';
+    b.classList.toggle('active', b.dataset.color === S.myColor);
+  });
+  const note = $('mode-note');
+  if (note) note.textContent = VARIANT_NOTE[S.variant] || '';
+  const sub = document.querySelector('#screen-mode .mode-sub');
+  if (sub) sub.textContent = S.mode === 'pass' ? 'One phone, pass it around' : 'You against the bots';
+}
+
+let NAV_SHEET = null;
+function navSheet(title, html, actions) {
+  if (!NAV_SHEET) {
+    NAV_SHEET = document.createElement('div');
+    NAV_SHEET.className = 'sheet';
+    NAV_SHEET.id = 'nav-sheet';
+    document.getElementById('app').appendChild(NAV_SHEET);
+    NAV_SHEET.addEventListener('click', (e) => { if (e.target === NAV_SHEET) NAV_SHEET.classList.remove('show'); });
+  }
+  NAV_SHEET.innerHTML = '';
+  const h = document.createElement('button');
+  h.disabled = true; h.style.color = 'var(--muted)'; h.textContent = title;
+  NAV_SHEET.appendChild(h);
+  const body = document.createElement('div');
+  body.className = 'sheet-body';
+  body.innerHTML = html;
+  NAV_SHEET.appendChild(body);
+  (actions || []).forEach((a) => {
+    const b = document.createElement('button');
+    b.textContent = a.label;
+    b.onclick = a.onClick;
+    NAV_SHEET.appendChild(b);
+  });
+  const close = document.createElement('button');
+  close.textContent = 'Close';
+  close.onclick = () => NAV_SHEET.classList.remove('show');
+  NAV_SHEET.appendChild(close);
+  NAV_SHEET.classList.add('show');
+}
+
+function openStatsSheet() {
+  const wins = profile.wins || 0;
+  const games = profile.games || 0;
+  const rate = games ? Math.round((wins / games) * 100) : 0;
+  const lv = levelInfo();
+  navSheet('Stats',
+    `<p class="sheet-p">Level <b>${lv.level}</b> · <b>${lv.into}/${lv.need}</b> XP to the next level</p>`
+    + `<p class="sheet-p">Games played <b>${games}</b> · Wins <b>${wins}</b> · Win rate <b>${rate}%</b></p>`
+    + `<p class="sheet-p">Coins <b>${profile.coins || 0}</b> · Gems <b>${profile.gems || 0}</b></p>`
+    + `<p class="sheet-p">Board skins unlocked <b>${(profile.ownedThemes || ['classic']).length}</b> of ${THEMES_LIST.length}</p>`);
+}
+
+function openSettingsSheet() {
+  navSheet('Settings',
+    `<p class="sheet-p">Player name: <b>${escapeHtml(profile.name)}</b></p>`
+    + `<p class="sheet-p">Sound ${prefs.sound ? 'on' : 'off'} · Music ${prefs.music ? 'on' : 'off'} · Vibration ${prefs.vibrate ? 'on' : 'off'}</p>`, [
+    { label: 'Sound: ' + (prefs.sound ? 'on' : 'off'), onClick: () => {
+      prefs.sound = !prefs.sound;
+      setMuted(!prefs.sound);
+      setMusic(prefs.music && prefs.sound);
+      savePrefs();
+      NAV_SHEET.classList.remove('show');
+      openSettingsSheet();
+    } },
+    { label: 'Music: ' + (prefs.music ? 'on' : 'off'), onClick: () => {
+      prefs.music = !prefs.music;
+      unlock();
+      setMusic(prefs.music && prefs.sound);
+      savePrefs();
+      NAV_SHEET.classList.remove('show');
+      openSettingsSheet();
+    } },
+    { label: 'Vibration: ' + (prefs.vibrate ? 'on' : 'off'), onClick: () => {
+      prefs.vibrate = !prefs.vibrate;
+      savePrefs();
+      buzz(30);
+      NAV_SHEET.classList.remove('show');
+      openSettingsSheet();
+    } },
+    { label: 'Change name', onClick: () => { NAV_SHEET.classList.remove('show'); openRename(); } },
+    { label: 'How to play', onClick: () => { NAV_SHEET.classList.remove('show'); $('rules-modal').classList.add('show'); } },
+    { label: 'Reset stats', onClick: () => { NAV_SHEET.classList.remove('show'); resetStats(); } }
+  ]);
+}
+
+
+/* ---------------- economy: daily reward, free coins, spin, themes, level ---------------- */
+
+const DAY_MS = 86400000;
+const FREE_COINS_EVERY = 3 * 3600 * 1000;
+const FREE_COINS_AMOUNT = 100;
+
+function dayKey(ts) {
+  const d = new Date(ts || Date.now());
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+
+function ensureProfile() {
+  if (!profile) return null;
+  profile.coins = profile.coins || 0;
+  profile.gems = profile.gems || 0;
+  profile.xp = profile.xp || 0;
+  profile.games = profile.games || 0;
+  profile.wins = profile.wins || 0;
+  if (!profile.daily || typeof profile.daily !== 'object') profile.daily = { last: '', streak: 0 };
+  profile.lastFree = profile.lastFree || 0;
+  profile.lastSpin = profile.lastSpin || '';
+  profile.theme = profile.theme || 'classic';
+  if (!Array.isArray(profile.ownedThemes)) profile.ownedThemes = ['classic'];
+  return profile;
+}
+
+function levelInfo() {
+  const xp = profile.xp || 0;
+  return { level: 1 + Math.floor(xp / 100), xp, into: xp % 100, need: 100 };
+}
+
+function addXp(n) { profile.xp = (profile.xp || 0) + n; }
+
+function buzz(ms) {
+  if (!prefs.vibrate) return;
+  if (navigator.vibrate) { try { navigator.vibrate(ms || 20); } catch {} }
+}
+
+const DAILY_REWARDS = [
+  { coins: 50 }, { coins: 75 }, { coins: 100 }, { coins: 125, gems: 1 },
+  { coins: 150 }, { coins: 200 }, { coins: 300, gems: 3 }
+];
+
+function dailyState() {
+  const d = profile.daily || { last: '', streak: 0 };
+  const today = dayKey();
+  if (d.last === today) return { claimed: true, day: Math.max(1, Math.min(7, d.streak || 1)) };
+  const streak = d.last === dayKey(Date.now() - DAY_MS) ? Math.min(7, (d.streak || 0) + 1) : 1;
+  return { claimed: false, day: streak };
+}
+
+function hms(ms) {
+  const s = Math.max(0, Math.ceil(ms / 1000));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  if (h) return h + 'h ' + String(m).padStart(2, '0') + 'm';
+  return m + 'm ' + String(sec).padStart(2, '0') + 's';
+}
+
+function freeReadyAt() { return (profile.lastFree || 0) + FREE_COINS_EVERY; }
+function freeLeft() { return Math.max(0, freeReadyAt() - Date.now()); }
+function spinReady() { return (profile.lastSpin || '') !== dayKey(); }
+
+function claimDaily() {
+  const st = dailyState();
+  if (st.claimed) { toast('Daily reward already claimed today'); return; }
+  const r = DAILY_REWARDS[st.day - 1];
+  profile.coins = (profile.coins || 0) + r.coins;
+  if (r.gems) profile.gems = (profile.gems || 0) + r.gems;
+  profile.daily = { last: dayKey(), streak: st.day };
+  saveProfile();
+  sfx.home();
+  buzz(30);
+  toast('Day ' + st.day + ': +' + r.coins + ' coins' + (r.gems ? ' and +' + r.gems + (r.gems > 1 ? ' gems' : ' gem') : ''));
+  updateHome();
+  openDailySheet();
+}
+
+function claimFree() {
+  const left = freeLeft();
+  if (left > 0) { toast('Next free coins in ' + hms(left)); return; }
+  profile.coins = (profile.coins || 0) + FREE_COINS_AMOUNT;
+  profile.lastFree = Date.now();
+  saveProfile();
+  sfx.home();
+  buzz(30);
+  toast('+' + FREE_COINS_AMOUNT + ' coins');
+  updateHome();
+}
+
+function openDailySheet() {
+  const st = dailyState();
+  const cells = DAILY_REWARDS.map((r, i) => {
+    const day = i + 1;
+    const done = st.claimed ? day <= st.day : day < st.day;
+    const today = !st.claimed && day === st.day;
+    return '<div class="day-cell' + (done ? ' is-done' : '') + (today ? ' is-today' : '') + '">'
+      + '<span class="day-n">Day ' + day + '</span>'
+      + '<span class="day-p">' + r.coins + 'c' + (r.gems ? ' + ' + r.gems + 'g' : '') + '</span>'
+      + '<span class="day-s">' + (done ? '✓' : today ? 'TODAY' : '') + '</span></div>';
+  }).join('');
+  navSheet('Daily Rewards',
+    '<div class="day-grid">' + cells + '</div><p class="sheet-p">Claim once a day. Miss a day and the streak goes back to Day 1.</p>',
+    st.claimed ? [] : [{ label: 'Claim Day ' + st.day, onClick: () => { NAV_SHEET.classList.remove('show'); claimDaily(); } }]);
+}
+
+function openEventsSheet() {
+  const st = dailyState();
+  const fl = freeLeft();
+  const owned = (profile.ownedThemes || []).length;
+  const rows = [
+    ['Daily Reward', st.claimed ? 'Claimed today · Day ' + st.day : 'Day ' + st.day + ' is ready'],
+    ['Free Coins', fl > 0 ? 'Next ' + FREE_COINS_AMOUNT + ' coins in ' + hms(fl) : FREE_COINS_AMOUNT + ' coins ready now'],
+    ['Lucky Spin', spinReady() ? 'One free spin is waiting' : 'Come back tomorrow for the next spin'],
+    ['Themes', owned + ' of ' + THEMES_LIST.length + ' board skins unlocked']
+  ];
+  navSheet('Events', rows.map((r) => '<p class="sheet-p"><b>' + r[0] + '</b><br>' + r[1] + '</p>').join('')
+    + '<p class="sheet-p">Everything here is free. No purchases, no ads, no watch-a-video-for-coins.</p>');
+}
+
+const SPIN_PRIZES = [
+  { label: '+50', coins: 50 }, { label: '1 GEM', gems: 1 }, { label: '+100', coins: 100 }, { label: '2 GEMS', gems: 2 },
+  { label: '+25', coins: 25 }, { label: '+150', coins: 150 }, { label: '1 GEM', gems: 1 }, { label: '+200', coins: 200 }
+];
+const WHEEL_COLORS = ['#E8C264', '#2E9E5B', '#D6453B', '#2E6FD9', '#E8C264', '#2E9E5B', '#D6453B', '#2E6FD9'];
+
+function drawWheel() {
+  const cv = $('wheel');
+  if (!cv) return;
+  const c = cv.getContext('2d');
+  const n = SPIN_PRIZES.length, R = cv.width / 2, cx = R, cy = R;
+  c.clearRect(0, 0, cv.width, cv.height);
+  for (let i = 0; i < n; i++) {
+    const a0 = (i / n) * Math.PI * 2 - Math.PI / 2 - Math.PI / n;
+    const a1 = a0 + (Math.PI * 2) / n;
+    c.beginPath();
+    c.moveTo(cx, cy);
+    c.arc(cx, cy, R - 8, a0, a1);
+    c.closePath();
+    c.fillStyle = WHEEL_COLORS[i];
+    c.fill();
+    c.strokeStyle = 'rgba(0,0,0,0.28)';
+    c.lineWidth = 4;
+    c.stroke();
+    const mid = a0 + (a1 - a0) / 2;
+    const lx = cx + Math.cos(mid) * R * 0.62;
+    const ly = cy + Math.sin(mid) * R * 0.62;
+    c.fillStyle = '#12142A';
+    c.font = 'bold 34px -apple-system, Roboto, sans-serif';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText(SPIN_PRIZES[i].label, lx, ly);
+  }
+  c.beginPath();
+  c.arc(cx, cy, 48, 0, Math.PI * 2);
+  c.fillStyle = '#12142A';
+  c.fill();
+  c.strokeStyle = '#E8C264';
+  c.lineWidth = 7;
+  c.stroke();
+}
+
+let spinAngle = 0, spinning = false;
+
+function openSpin() {
+  show('screen-spin');
+  drawWheel();
+  const cv = $('wheel');
+  if (cv) cv.style.transform = 'rotate(' + spinAngle + 'deg)';
+  const ready = spinReady();
+  const line = $('spin-line');
+  if (line) line.textContent = ready ? 'One free spin every day.' : 'You already spun today. Next spin tomorrow.';
+  const btn = $('spin-btn');
+  if (btn) { btn.disabled = !ready; btn.textContent = ready ? 'SPIN' : 'COME BACK TOMORROW'; }
+}
+
+async function doSpin() {
+  if (spinning) return;
+  if (!spinReady()) { toast('One free spin a day. Come back tomorrow.'); return; }
+  spinning = true;
+  const n = SPIN_PRIZES.length;
+  const idx = Math.floor(Math.random() * n);
+  spinAngle -= 360 * 5 + idx * (360 / n);
+  const cv = $('wheel');
+  if (cv) { cv.style.transition = 'transform 4s cubic-bezier(.16,.84,.28,1)'; cv.style.transform = 'rotate(' + spinAngle + 'deg)'; }
+  const btn = $('spin-btn');
+  if (btn) btn.disabled = true;
+  if (S.view) S.view.resize();
+  await new Promise((r) => setTimeout(r, 4300));
+  const prize = SPIN_PRIZES[idx];
+  if (prize.coins) profile.coins = (profile.coins || 0) + prize.coins;
+  if (prize.gems) profile.gems = (profile.gems || 0) + prize.gems;
+  profile.lastSpin = dayKey();
+  saveProfile();
+  sfx.win();
+  buzz(45);
+  const line = $('spin-line');
+  if (line) line.textContent = 'You won ' + (prize.coins ? prize.coins + ' coins' : prize.gems + (prize.gems > 1 ? ' gems' : ' gem')) + '!';
+  if (btn) { btn.disabled = false; btn.textContent = 'COME BACK TOMORROW'; btn.disabled = true; }
+  spinning = false;
+  updateHome();
+}
+
+const THEMES_LIST = [
+  { id: 'classic', name: 'Classic', price: 0, cur: '', sw: 'linear-gradient(135deg,#FFFFFF,#E7DFC9)' },
+  { id: 'midnight', name: 'Midnight', price: 500, cur: 'coins', sw: 'linear-gradient(135deg,#16214A,#080E28)' },
+  { id: 'emerald', name: 'Emerald', price: 5, cur: 'gems', sw: 'linear-gradient(135deg,#123A28,#061A11)' }
+];
+
+function applyTheme(id) {
+  profile.theme = id;
+  document.body.dataset.theme = id;
+  if (S.view) S.view.setTheme(id);
+  saveProfile();
+}
+
+function openThemesSheet() {
+  const owned = profile.ownedThemes || ['classic'];
+  const html = '<div class="theme-grid">' + THEMES_LIST.map((t) => {
+    const has = owned.includes(t.id);
+    const on = (profile.theme || 'classic') === t.id;
+    const price = t.price === 0 ? 'Free' : t.price + ' ' + (t.cur === 'gems' ? 'gems' : 'coins');
+    return '<button class="theme-card' + (on ? ' is-on' : '') + '" data-theme-id="' + t.id + '">'
+      + '<span class="sw" style="background:' + t.sw + '"></span>'
+      + '<b>' + t.name + '</b><em>' + (has ? (on ? 'In use' : 'Unlocked') : price) + '</em></button>';
+  }).join('') + '</div><p class="sheet-p">Skins are unlocked with coins and gems you win by playing. Nothing costs real money.</p>';
+  navSheet('Themes', html);
+  NAV_SHEET.querySelectorAll('[data-theme-id]').forEach((b) => {
+    b.onclick = () => {
+      const t = THEMES_LIST.find((x) => x.id === b.dataset.themeId);
+      if (!t) return;
+      const have = profile.ownedThemes || ['classic'];
+      if (have.includes(t.id)) { applyTheme(t.id); NAV_SHEET.classList.remove('show'); toast(t.name + ' board on'); return; }
+      const bal = t.cur === 'gems' ? (profile.gems || 0) : (profile.coins || 0);
+      if (bal < t.price) { toast('Need ' + (t.price - bal) + ' more ' + (t.cur === 'gems' ? 'gems' : 'coins')); return; }
+      if (t.cur === 'gems') profile.gems = (profile.gems || 0) - t.price;
+      else profile.coins = (profile.coins || 0) - t.price;
+      profile.ownedThemes = have.concat(t.id);
+      applyTheme(t.id);
+      saveProfile();
+      sfx.home();
+      toast(t.name + ' unlocked');
+      updateHome();
+      openThemesSheet();
+    };
+  });
+}
+
+function resetStats() {
+  navSheet('Reset stats',
+    '<p class="sheet-p">This clears games, wins, level, coins and gems. Board skins you already unlocked stay.</p>',
+    [{ label: 'Yes, reset everything', onClick: () => {
+      profile.games = 0; profile.wins = 0; profile.xp = 0; profile.coins = 0; profile.gems = 0;
+      profile.daily = { last: '', streak: 0 };
+      profile.lastFree = 0;
+      profile.lastSpin = '';
+      saveProfile();
+      updateHome();
+      NAV_SHEET.classList.remove('show');
+      toast('Stats reset');
+    } }]);
+}
+
+function renderRewards() {
+  if (!profile) return;
+  const st = dailyState();
+  const dSub = $('daily-sub'), dBadge = $('daily-badge'), dCard = $('daily-card');
+  if (dSub) dSub.textContent = st.claimed ? 'Claimed · Day ' + st.day : 'Day ' + st.day + ' ready';
+  if (dBadge) dBadge.textContent = st.claimed ? 'DONE' : 'CLAIM';
+  if (dCard) { dCard.classList.toggle('is-ready', !st.claimed); dCard.classList.toggle('is-locked', st.claimed); }
+  const left = freeLeft();
+  const fSub = $('free-sub'), fBadge = $('free-badge'), fCard = $('free-card');
+  if (fSub) fSub.textContent = left > 0 ? 'Next in ' + hms(left) : 'Ready to collect';
+  if (fBadge) fBadge.textContent = left > 0 ? 'WAIT' : '+' + FREE_COINS_AMOUNT;
+  if (fCard) { fCard.classList.toggle('is-ready', left === 0); fCard.classList.toggle('is-locked', left > 0); }
+}
+
+setInterval(() => {
+  const home = document.getElementById('screen-home');
+  if (home && home.classList.contains('active')) renderRewards();
+}, 1000);
+
+
+/* ---------------- saved game ---------------- */
+
+const SAVED_KEY = 'chausar.saved.v1';
+
+function savedGame() {
+  try { return JSON.parse(localStorage.getItem(SAVED_KEY) || 'null'); } catch { return null; }
+}
+
+function clearSaved() {
+  localStorage.removeItem(SAVED_KEY);
+  renderResume();
+}
+
+function saveGame() {
+  if (!S.game || S.mode === 'online' || S.game.winner !== null) return;
+  try {
+    localStorage.setItem(SAVED_KEY, JSON.stringify({
+      snap: S.game.snapshot(),
+      mode: S.mode,
+      variant: S.variant,
+      savedAt: Date.now()
+    }));
+  } catch {}
+  renderResume();
+}
+
+function renderResume() {
+  const card = $('resume-card');
+  if (!card) return;
+  const s = savedGame();
+  card.style.display = s ? '' : 'none';
+  if (!s) return;
+  const sub = $('resume-sub');
+  if (sub) {
+    const who = s.mode === 'computer' ? 'Vs computer' : 'Pass N Play';
+    const seats = s.snap && s.snap.players ? s.snap.players.length : 2;
+    sub.textContent = who + ' · ' + seats + ' players · tap to continue';
+  }
+}
+
+function resumeGame() {
+  const s = savedGame();
+  if (!s || !s.snap) { clearSaved(); return; }
+  S.mode = s.mode || 'computer';
+  S.variant = s.variant || 'classic';
+  S.board = s.snap.board || 'classic';
+  if (S.view && S.view.board && S.view.board.id !== S.board) S.view = null;
+  S.game = Game.fromSnapshot(s.snap);
+  openGame();
 }
 
 /* ---------------- wiring ---------------- */
 
 function init() {
-  $('btn-sound').onclick = () => {
-    prefs.sound = !prefs.sound;
-    setMuted(!prefs.sound);
-    savePrefs();
-    updateHome();
-    if (prefs.sound) sfx.click();
-  };
-  $('btn-rules').onclick = () => $('rules-modal').classList.add('show');
   $('rules-close').onclick = () => $('rules-modal').classList.remove('show');
   $('rules-modal').onclick = (e) => { if (e.target.id === 'rules-modal') $('rules-modal').classList.remove('show'); };
 
   $('home-avatar').onclick = () => openRename();
 
-  document.querySelectorAll('.mode-btn').forEach((btn) => {
+  document.querySelectorAll('.big-tile[data-mode]').forEach((btn) => {
     btn.onclick = () => {
       unlock();
       sfx.click();
       const mode = btn.dataset.mode;
       if (mode === 'online') { ensureOnlineName(); show('screen-online'); }
-      else pickCount(mode);
+      else openModeSelect(mode);
     };
   });
 
-  $('quick-toggle').onchange = (e) => {
-    prefs.quick = e.target.checked;
-    savePrefs();
-    toast(prefs.quick ? 'Quick Ludo on: 2 tokens each' : 'Classic Ludo: 4 tokens each');
+  document.querySelectorAll('.nav-item').forEach((item) => {
+    item.onclick = () => {
+      sfx.click();
+      document.querySelectorAll('.nav-item').forEach((n) => n.classList.remove('active'));
+      item.classList.add('active');
+      const which = item.dataset.nav;
+      if (which === 'rules') $('rules-modal').classList.add('show');
+      else if (which === 'settings') openSettingsSheet();
+      else if (which === 'stats') openStatsSheet();
+      else if (which === 'themes') openThemesSheet();
+      else if (which === 'events') openEventsSheet();
+      else if (which === 'spin') openSpin();
+      else { show('screen-home'); updateHome(); }
+    };
+  });
+
+  $('resume-card').onclick = () => { sfx.click(); resumeGame(); };
+  $('daily-card').onclick = () => { sfx.click(); openDailySheet(); };
+  $('free-card').onclick = () => { sfx.click(); claimFree(); };
+  $('spin-back').onclick = () => goHome();
+  $('spin-help').onclick = () => toast('Spin once a day for coins or gems. Always free.');
+  $('spin-btn').onclick = () => doSpin();
+
+  $('chip-coins').onclick = () => toast('Coins come from playing. Nothing to buy.');
+  $('chip-gems').onclick = () => toast('Gems come from wins. Nothing to buy.');
+  $('btn-settings').onclick = () => openSettingsSheet();
+
+  $('mode-back').onclick = () => goHome();
+  $('mode-help').onclick = () => $('rules-modal').classList.add('show');
+  document.querySelectorAll('.mode-tile').forEach((b) => {
+    b.onclick = () => { sfx.click(); S.variant = b.dataset.variant; renderModeSelect(); };
+  });
+  document.querySelectorAll('.pill-btn[data-count]').forEach((b) => {
+    b.onclick = () => { sfx.click(); S.count = Number(b.dataset.count); renderModeSelect(); };
+  });
+  document.querySelectorAll('.color-badge').forEach((b) => {
+    b.onclick = () => { sfx.click(); S.myColor = b.dataset.color; renderModeSelect(); };
+  });
+  $('mode-play').onclick = () => {
+    unlock(); sfx.click();
+    startLocal(S.mode, S.count, S.myColor, S.variant);
   };
 
   document.querySelectorAll('[data-back]').forEach((b) => { b.onclick = () => show(b.dataset.back); });
 
+  document.querySelectorAll('.seat-btn').forEach((b) => {
+    b.onclick = () => {
+      sfx.click();
+      S.onlineSeats = Number(b.dataset.seats);
+      document.querySelectorAll('.seat-btn').forEach((x) => x.classList.toggle('active', x === b));
+      const note = $('online-note');
+      if (note) note.textContent = S.onlineSeats === 6
+        ? 'A six-player room uses the six-corner hexagon board. Empty seats fill with bots when you start.'
+        : 'A room holds up to ' + S.onlineSeats + ' players. Empty seats fill with bots when you start.';
+    };
+  });
   $('btn-create').onclick = () => { sfx.click(); createRoom(false); };
   $('btn-create-link').onclick = () => { sfx.click(); createRoom(true); };
   $('btn-join').onclick = () => { sfx.click(); joinRoom($('join-code').value); };
@@ -907,6 +1439,7 @@ function init() {
 
 function leaveGame() {
   if (S.mode === 'online' && S.net) { S.net.send({ t: 'leave' }); S.net.close(); S.net = null; }
+  if (S.mode !== 'online') clearSaved();
   S.game = null;
   S.room = null;
   S.mode = null;
@@ -941,6 +1474,7 @@ window.__chausar = {
 
 init();
 setMuted(!prefs.sound);
+if (profile) { ensureProfile(); document.body.dataset.theme = profile.theme || 'classic'; }
 
 const startCode = parseCode(new URLSearchParams(location.search).get('code') || '');
 if (profile) {

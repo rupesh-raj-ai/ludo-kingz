@@ -1,13 +1,21 @@
 // Chausar — board renderer (canvas 2D). Own artwork: ivory board, gold lines,
 // carved-look yards and a small lotus emblem at the centre.
 
-import { RING, START, SAFE, HOME_COL, YARD, cellOf, ringIndexFor } from './engine.js';
+import { RING, START, SAFE, HOME_COL, YARD, cellOf, ringIndexFor, BOARDS, boardOf, cellOfOn, ringIndexOn } from './engine.js';
 
 export const PALETTE = {
   red:    { base: '#E23B33', dark: '#B32A24', light: '#F58C82' },
   green:  { base: '#23A24D', dark: '#17803A', light: '#6ACB8E' },
   yellow: { base: '#F0C020', dark: '#C09710', light: '#F8DD7A' },
-  blue:   { base: '#2FA8DC', dark: '#1D7FA9', light: '#8AD2EE' }
+  blue:   { base: '#2FA8DC', dark: '#1D7FA9', light: '#8AD2EE' },
+  purple: { base: '#8B5CF6', dark: '#6D3FD6', light: '#BCA2FB' },
+  orange: { base: '#F97316', dark: '#C2550C', light: '#FCB27C' }
+};
+
+export const THEMES = {
+  classic:  { board: '#FFFFFF', line: '#C3C9D1', frame: '#23262B', soft: '#E3E6EA' },
+  midnight: { board: '#121C40', line: '#2E3E72', frame: '#080E28', soft: '#24325F' },
+  emerald:  { board: '#0F2E20', line: '#2E5B41', frame: '#061A11', soft: '#1E4C35' }
 };
 
 const IVORY = '#F8F1DE';
@@ -41,6 +49,9 @@ export class BoardView {
     this.ctx = canvas.getContext('2d');
     this.onTokenClick = opts.onTokenClick || (() => {});
     this.onHop = opts.onHop || (() => {});
+    this.board = boardOf(opts.board);
+    this.theme = opts.theme || 'classic';
+    this.th = THEMES[this.theme] || THEMES.classic;
     this.snapshot = null;
     this.visual = new Map();     // "pi:ti" -> {x,y,scale,rot,alpha}
     this.legal = [];
@@ -58,6 +69,12 @@ export class BoardView {
     this._raf = requestAnimationFrame(this._loop);
   }
 
+  setTheme(name) {
+    this.theme = THEMES[name] ? name : 'classic';
+    this.th = THEMES[this.theme];
+    this._drawStatic();
+  }
+
   resize() {
     const wrap = this.canvas.parentElement;
     const rect = wrap ? wrap.getBoundingClientRect() : this.canvas.getBoundingClientRect();
@@ -66,7 +83,7 @@ export class BoardView {
     if (h < 120) h = (window.innerHeight || 700) * 0.46;
     const side = Math.max(180, Math.floor(Math.min(w, h, 620)));
     this.side = side;
-    this.cell = side / 15;
+    this.cell = side / this.board.units;
     this.canvas.width = Math.floor(side * this.dpr);
     this.canvas.height = Math.floor(side * this.dpr);
     this.canvas.style.width = side + 'px';
@@ -86,12 +103,13 @@ export class BoardView {
     const S = this.side, cell = this.cell, d = this.dpr;
     c.setTransform(d, 0, 0, d, 0, 0);
     c.clearRect(0, 0, S, S);
+    if (this.board.hex) { this._drawStaticHex(c); return; }
 
     // white board with a thin frame
-    c.fillStyle = '#FFFFFF';
+    c.fillStyle = this.th.board;
     c.fillRect(0, 0, S, S);
     const frame = Math.max(1.5, S * 0.005);
-    c.strokeStyle = '#23262B';
+    c.strokeStyle = this.th.frame;
     c.lineWidth = frame;
     c.strokeRect(frame / 2, frame / 2, S - frame, S - frame);
 
@@ -103,9 +121,9 @@ export class BoardView {
       c.fillRect(x * cell, y * cell, w * cell, h * cell);
       const ix = x * cell + cell, iy = y * cell + cell;
       const iw = w * cell - cell * 2, ih = h * cell - cell * 2;
-      c.fillStyle = '#FFFFFF';
+      c.fillStyle = this.th.board;
       c.fillRect(ix, iy, iw, ih);
-      c.strokeStyle = '#E3E6EA';
+      c.strokeStyle = this.th.soft;
       c.lineWidth = 1;
       c.strokeRect(ix, iy, iw, ih);
       for (const [sx, sy] of YARD[color]) {
@@ -116,8 +134,8 @@ export class BoardView {
       }
     }
 
-    // white track
-    c.fillStyle = '#FFFFFF';
+    // track
+    c.fillStyle = this.th.board;
     c.fillRect(0, 6 * cell, S, 3 * cell);
     c.fillRect(6 * cell, 0, 3 * cell, S);
 
@@ -127,7 +145,7 @@ export class BoardView {
     c.rect(0, 6 * cell, S, 3 * cell);
     c.rect(6 * cell, 0, 3 * cell, S);
     c.clip();
-    c.strokeStyle = '#C3C9D1';
+    c.strokeStyle = this.th.line;
     c.lineWidth = 1;
     c.beginPath();
     for (let i = 0; i <= 15; i++) {
@@ -166,7 +184,7 @@ export class BoardView {
       c.fillStyle = PALETTE[color].base;
       c.fill();
     }
-    c.strokeStyle = '#C3C9D1';
+    c.strokeStyle = this.th.line;
     c.lineWidth = 1;
     c.strokeRect(6 * cell, 6 * cell, 3 * cell, 3 * cell);
     c.beginPath();
@@ -189,6 +207,122 @@ export class BoardView {
     }
   }
 
+
+  _drawStaticHex(c) {
+    const S = this.side, cell = this.cell;
+    const px = (u) => u * cell;
+    const C = this.board.center;
+    const cx0 = px(C[0]);
+    const cy0 = px(C[1]);
+
+    // board plate: a hexagon that holds the ring, the lanes and the centre
+    const plateR = this.board.radius + 2.9;
+    c.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const a = -Math.PI / 2 + i * Math.PI / 3;
+      const x = cx0 + Math.cos(a) * px(plateR);
+      const y = cy0 + Math.sin(a) * px(plateR);
+      if (i) c.lineTo(x, y); else c.moveTo(x, y);
+    }
+    c.closePath();
+    c.fillStyle = this.th.board;
+    c.fill();
+    c.strokeStyle = this.th.frame;
+    c.lineWidth = Math.max(1.5, S * 0.006);
+    c.stroke();
+
+    // yards
+    for (const color of this.board.colors) {
+      const slots = this.board.yard[color];
+      const xs = slots.map((s) => s[0]);
+      const ys = slots.map((s) => s[1]);
+      const pad = 0.78;
+      const x0 = Math.min(...xs) - pad;
+      const y0 = Math.min(...ys) - pad;
+      const w = Math.max(...xs) - Math.min(...xs) + pad * 2;
+      const h = Math.max(...ys) - Math.min(...ys) + pad * 2;
+      roundRect(c, px(x0), px(y0), px(w), px(h), px(0.55));
+      c.fillStyle = PALETTE[color].base;
+      c.fill();
+      roundRect(c, px(x0 + 0.3), px(y0 + 0.3), px(w - 0.6), px(h - 0.6), px(0.4));
+      c.fillStyle = this.th.board;
+      c.fill();
+      for (const [sx, sy] of slots) {
+        c.beginPath();
+        c.arc(px(sx), px(sy), cell * 0.3, 0, Math.PI * 2);
+        c.fillStyle = PALETTE[color].base;
+        c.fill();
+      }
+    }
+
+    // track cells
+    for (let i = 0; i < this.board.ring.length; i++) {
+      const [gx, gy] = this.board.ring[i];
+      const x = px(gx + 0.5);
+      const y = px(gy + 0.5);
+      let color = null;
+      for (const col of this.board.colors) if (this.board.start[col] === i) color = col;
+      c.beginPath();
+      for (let k = 0; k < 6; k++) {
+        const a = Math.PI / 6 + k * Math.PI / 3;
+        const hx = x + Math.cos(a) * cell * 0.56;
+        const hy = y + Math.sin(a) * cell * 0.56;
+        if (k) c.lineTo(hx, hy); else c.moveTo(hx, hy);
+      }
+      c.closePath();
+      c.fillStyle = color ? PALETTE[color].base : this.th.board;
+      c.fill();
+      c.strokeStyle = this.th.line;
+      c.lineWidth = Math.max(1, S * 0.0032);
+      c.stroke();
+      if (!color && this.board.safe.has(i)) drawStar(c, x, y, cell * 0.26, '#AEB6C0');
+      if (color) {
+        const next = this.board.ring[(i + 1) % this.board.ring.length];
+        const ang = Math.atan2((next[1] + 0.5) - (gy + 0.5), (next[0] + 0.5) - (gx + 0.5));
+        drawArrow(c, x, y, cell * 0.26, ang, 'rgba(255,255,255,0.95)');
+      }
+    }
+
+    // home lanes
+    for (const color of this.board.colors) {
+      for (const [gx, gy] of this.board.homeCol[color]) {
+        const x = px(gx + 0.5);
+        const y = px(gy + 0.5);
+        c.beginPath();
+        for (let k = 0; k < 6; k++) {
+          const a = Math.PI / 6 + k * Math.PI / 3;
+          const hx = x + Math.cos(a) * cell * 0.53;
+          const hy = y + Math.sin(a) * cell * 0.53;
+          if (k) c.lineTo(hx, hy); else c.moveTo(hx, hy);
+        }
+        c.closePath();
+        c.fillStyle = PALETTE[color].base;
+        c.fill();
+        c.strokeStyle = 'rgba(0,0,0,0.16)';
+        c.lineWidth = 1;
+        c.stroke();
+      }
+    }
+
+    // centre: six triangles, one per colour
+    const cR = 2.5;
+    for (let i = 0; i < 6; i++) {
+      const col = this.board.colors[i];
+      const a0 = -Math.PI / 2 + i * Math.PI / 3;
+      const a1 = a0 + Math.PI / 3;
+      c.beginPath();
+      c.moveTo(cx0, cy0);
+      c.lineTo(cx0 + Math.cos(a0) * px(cR), cy0 + Math.sin(a0) * px(cR));
+      c.lineTo(cx0 + Math.cos(a1) * px(cR), cy0 + Math.sin(a1) * px(cR));
+      c.closePath();
+      c.fillStyle = PALETTE[col].base;
+      c.fill();
+      c.strokeStyle = this.th.line;
+      c.lineWidth = 1;
+      c.stroke();
+    }
+  }
+
   _snapAll() {
     if (!this.snapshot) return;
     this.snapshot.players.forEach((p, pi) => {
@@ -204,12 +338,12 @@ export class BoardView {
 
   _homePos(pi, ti, t) {
     const p = this.snapshot.players[pi];
-    if (t < 0) return YARD[p.color][ti % 4];
-    if (t === 56) {
-      const slots = HOME_SLOTS[p.color];
+    if (t < 0) return this.board.yard[p.color][ti % 4];
+    if (t === this.board.homePos) {
+      const slots = this.board.homeSlots[p.color];
       return slots[Math.min(ti, 3)];
     }
-    const cell = cellOf(p.color, t);
+    const cell = cellOfOn(this.board, p.color, t);
     return [cell[0] + 0.5, cell[1] + 0.5];
   }
 
@@ -249,12 +383,12 @@ export class BoardView {
     // nudge tokens that share a cell so both stay visible
     const p = this.snapshot.players[pi];
     const t = p.tokens[ti];
-    if (t < 0 || t === 56) return [0, 0];
-    const key = t <= 50 ? 'r' + ringIndexFor(p.color, t) : 'h' + p.color + t;
+    if (t < 0 || t === this.board.homePos) return [0, 0];
+    const key = t <= this.board.lastRing ? 'r' + ringIndexOn(this.board, p.color, t) : 'h' + p.color + t;
     let same = [];
     this.snapshot.players.forEach((op, opi) => op.tokens.forEach((ot, oti) => {
-      if (ot < 0 || ot === 56) return;
-      const okey = ot <= 50 ? 'r' + ringIndexFor(op.color, ot) : 'h' + op.color + ot;
+      if (ot < 0 || ot === this.board.homePos) return;
+      const okey = ot <= this.board.lastRing ? 'r' + ringIndexOn(this.board, op.color, ot) : 'h' + op.color + ot;
       if (okey === key) same.push([opi, oti]);
     }));
     const i = same.findIndex(([a, b]) => a === pi && b === ti);
@@ -306,7 +440,7 @@ export class BoardView {
       const p = this.snapshot.players[pi];
       const off = this._stackOffset(pi, ti);
       const selected = this.selected === ti && this.legalPlayer === pi;
-      const isHome = this.snapshot.players[pi].tokens[ti] === 56;
+      const isHome = this.snapshot.players[pi].tokens[ti] === this.board.homePos;
       drawToken(c, this.px(v.x) + off[0], this.px(v.y) + off[1], this.cell * (isHome ? 0.3 : 0.42) * (v.scale || 1),
         PALETTE[p.color], v.rot || 0, v.alpha == null ? 1 : v.alpha, selected ? pulse : 0);
     }
@@ -396,7 +530,7 @@ export class BoardView {
     for (const v of ev.victims) {
       const key = v.player + ':' + v.token;
       const cur = this.visual.get(key) || { x: cell[0] + 0.5, y: cell[1] + 0.5 };
-      const dest = YARD[v.color][v.token % 4];
+      const dest = this.board.yard[v.color][v.token % 4];
       jobs.push((async () => {
         await this._tween(key, [cur.x, cur.y], [cur.x, cur.y - 0.6], 160, { rot: [0, 1.2], scale: [1, 0.7] });
         await this._tween(key, [cur.x, cur.y - 0.6], dest, 380, { rot: [1.2, 2.4], scale: [0.7, 1], ease: easeInOut });
@@ -409,7 +543,7 @@ export class BoardView {
   async animateHome(ev) {
     const key = ev.player + ':' + ev.token;
     const p = this.snapshot.players[ev.player];
-    const dest = HOME_SLOTS[p.color][Math.min(ev.token, 3)];
+    const dest = this.board.homeSlots[p.color][Math.min(ev.token, 3)];
     const cur = this.visual.get(key) || { x: dest[0], y: dest[1] };
     this.burst(cur.x, cur.y, PALETTE[p.color].base);
     await this._tween(key, [cur.x, cur.y], dest, 420, { scale: [1, 1.35] });

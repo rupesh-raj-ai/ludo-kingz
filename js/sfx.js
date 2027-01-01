@@ -26,6 +26,49 @@ export function setMuted(v) {
 
 export function isMuted() { return muted; }
 
+let musicOn = false;
+let musicTimer = null;
+let musicGain = null;
+const MUSIC_SCALE = [261.63, 329.63, 392.0, 523.25, 466.16, 392.0, 329.63, 293.66];
+
+export function setMusic(on) {
+  musicOn = !!on;
+  if (musicTimer) { clearInterval(musicTimer); musicTimer = null; }
+  if (!musicOn) {
+    if (musicGain) { try { musicGain.gain.value = 0; } catch {} }
+    return;
+  }
+  const c = ac();
+  if (!c) return;
+  if (!musicGain) {
+    musicGain = c.createGain();
+    musicGain.gain.value = 0.06;
+    musicGain.connect(master);
+  } else {
+    musicGain.gain.value = 0.06;
+  }
+  let i = 0;
+  const step = () => {
+    if (!musicOn) return;
+    const t0 = c.currentTime + 0.02;
+    const o = c.createOscillator();
+    const g = c.createGain();
+    o.type = 'sine';
+    o.frequency.value = MUSIC_SCALE[i % MUSIC_SCALE.length];
+    i++;
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(0.18, t0 + 0.4);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + 1.7);
+    o.connect(g).connect(musicGain);
+    o.start(t0);
+    o.stop(t0 + 1.8);
+  };
+  step();
+  musicTimer = setInterval(step, 1400);
+}
+
+export function isMusicOn() { return musicOn; }
+
 function tone(freq, dur, { type = 'sine', gain = 0.3, delay = 0, slide = null } = {}) {
   const c = ac();
   if (!c || muted) return;
