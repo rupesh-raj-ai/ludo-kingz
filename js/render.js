@@ -307,7 +307,7 @@ export class BoardView {
       const off = this._stackOffset(pi, ti);
       const selected = this.selected === ti && this.legalPlayer === pi;
       const isHome = this.snapshot.players[pi].tokens[ti] === 56;
-      drawToken(c, this.px(v.x) + off[0], this.px(v.y) + off[1], this.cell * (isHome ? 0.3 : 0.52) * (v.scale || 1),
+      drawToken(c, this.px(v.x) + off[0], this.px(v.y) + off[1], this.cell * (isHome ? 0.3 : 0.42) * (v.scale || 1),
         PALETTE[p.color], v.rot || 0, v.alpha == null ? 1 : v.alpha, selected ? pulse : 0);
     }
 
@@ -487,6 +487,10 @@ function drawArrow(c, cx, cy, r, ang, color) {
 function drawToken(c, x, y, r, pal, rot, alpha, selectedPulse) {
   c.save();
   c.globalAlpha = alpha;
+  c.beginPath();
+  c.arc(x, y, r * 1.06, 0, Math.PI * 2);
+  c.fillStyle = 'rgba(255,255,255,0.85)';
+  c.fill();
   c.translate(x, y);
   if (rot) c.rotate(rot);
 
