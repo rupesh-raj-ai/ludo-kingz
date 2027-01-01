@@ -373,7 +373,22 @@ function afterState() {
   S.view.setState(S.game.snapshot());
   updateUI();
   if (S.game.winner !== null) showResult();
-  if (S.mode !== 'online') maybeBot();
+  if (S.mode !== 'online') {
+    // one token out and only one legal move: play it without asking for a tap
+    const g = S.game;
+    if (g.winner === null && g.phase === 'move') {
+      const moves = g.legalMoves();
+      const onBoard = g.current().tokens.filter((t) => t >= 0 && t < 56).length;
+      if (moves.length === 1 && onBoard === 1) {
+        const asBot = g.current().isBot;
+        setTimeout(() => {
+          if (S.game === g && g.phase === 'move' && g.legalMoves().length === 1) doMove(moves[0], asBot);
+        }, 380);
+        return;
+      }
+    }
+    maybeBot();
+  }
 }
 
 async function doRoll(asBot) {
